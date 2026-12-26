@@ -1,0 +1,82 @@
+# Quick Templates — Chrome Extension
+
+A fast, lightweight Google Chrome extension (Manifest V3) for storing and copying your reusable text templates with a single click.
+
+---
+
+## Features
+
+- **One-Click Copy:** Click anywhere on a template card (or the copy icon) to copy it instantly to your clipboard.
+- **Add, Edit & Delete:** Clean inline modal for creating/editing templates (`Ctrl + Enter` to save), plus instant delete with a **4.5-second Undo** toast.
+- **Instant Search & Tags:** Search starts auto-focused as soon as you open the popup; filter templates quickly using clickable tag pills.
+- **Customizable Keyboard Shortcut:** Open the board from anywhere using `Alt + Shift + T` (default), or click the keyboard icon in the header to set your own shortcut in Chrome.
+- **Chrome Sync (`chrome.storage.sync`):** Your templates sync automatically across all devices signed into your Chrome profile — no backend or account setup needed.
+- **Auto RTL / LTR Support:** Automatically aligns Arabic and English text per card and input field (`dir="auto"`).
+- **Auto Light / Dark Mode:** Follows your system theme by default, with a one-click manual toggle (Auto / Light / Dark).
+- **Zero Dependencies & Privacy-First:** Pure HTML, CSS, and JavaScript with minimal permissions (`storage` only) and no external network requests.
+
+---
+
+## Installation (Load Unpacked in Chrome)
+
+1. Download or clone this repository:
+   ```bash
+   git clone https://github.com/abdalsttar-work/quick-templates-extension.git
+   ```
+2. Open Google Chrome and navigate to:
+   ```
+   chrome://extensions
+   ```
+3. Enable **Developer mode** (toggle switch in the top-right corner).
+4. Click **Load unpacked** (top-left) and select the `quick-templates-extension` folder.
+5. *(Optional)* Click the puzzle icon 🧩 in the Chrome toolbar and **Pin** **Quick Templates** for instant access.
+
+---
+
+## Customizing the Keyboard Shortcut
+
+- **Default shortcut:** `Alt + Shift + T`
+- **To change it:**
+  - Click the **Keyboard icon** inside the extension header, **or**
+  - Open `chrome://extensions/shortcuts` in Chrome, find **Quick Templates**, and set any shortcut you prefer.
+
+---
+
+## طريقة التثبيت والاستخدام (بالعربي)
+
+1. افتح متصفح Google Chrome واكتب في شريط العنوان: `chrome://extensions`
+2. فعّل وضع المطور **Developer mode** من الزرار الموجود في أعلى اليمين.
+3. اضغط على **Load unpacked** (تحميل إضافة غير مضغوطة) واختار فولدر المشروع `quick-templates-extension`.
+4. اضغط على أيقونة الإضافات 🧩 في شريط المتصفح واعمل **Pin** لإضافة **Quick Templates** عشان تفضل ظاهرة فوق.
+5. افتحها بالضغط على الأيقونة أو بالاختصار `Alt + Shift + T` (وتقدر تغير الاختصار من أيقونة الكيبورد جوه الإضافة).
+
+---
+
+## Project Structure
+
+```text
+quick-templates-extension/
+├── manifest.json       # Chrome Extension Manifest V3 configuration & shortcut command
+├── popup.html          # Popup layout & Add/Edit modal
+├── popup.css           # Light/Dark themes, responsive card layout & RTL/LTR styling
+├── popup.js            # Chrome Sync storage, search, tag filtering, copy & undo logic
+├── icons/
+│   ├── icon16.png      # Toolbar icon (16×16)
+│   ├── icon48.png      # Extensions page icon (48×48)
+│   └── icon128.png     # Web Store / high-DPI icon (128×128)
+├── LICENSE
+└── README.md
+```
+
+---
+
+## Storage Notes
+
+- Each template is stored under its own key (`tpl_<id>`) in `chrome.storage.sync` to maximize the available sync quota (~100 KB total, up to ~7.5 KB per individual template).
+- All data stays inside your Chrome account sync storage; nothing is sent to third-party servers.
+
+---
+
+## License
+
+MIT License — see [LICENSE](LICENSE) for details.

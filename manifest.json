@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Quick Templates",
+  "version": "1.0.0",
+  "description": "Fast, minimal board for your reusable text templates. One-click copy, instant search, tags, auto RTL/LTR, and Chrome Sync.",
+  "permissions": [
+    "storage"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Quick Templates (Alt+Shift+T)",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "commands": {
+    "_execute_action": {
+      "suggested_key": {
+        "default": "Alt+Shift+T",
+        "mac": "Alt+Shift+T"
+      },
+      "description": "Open Quick Templates board"
+    }
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

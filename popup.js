@@ -1,0 +1,576 @@
+(() => {
+  const PREFIX = "tpl_";
+  const INIT_KEY = "meta_initialized";
+  const THEME_KEY = "pref_theme";
+  const MAX_SYNC_ITEM_BYTES = 7500;
+
+  const DEFAULT_TEMPLATES = [
+    {
+      id: "welcome_ar",
+      title: "رد سريع",
+      tag: "عام",
+      text: "أهلاً بك! تم استلام رسالتك وجاري المراجعة، وهتواصل معاك في أقرب وقت.",
+      createdAt: Date.now() - 2000,
+      updatedAt: Date.now() - 2000,
+    },
+    {
+      id: "welcome_en",
+      title: "Quick Follow-up",
+      tag: "Work",
+      text: "Hi there,\nJust following up on my previous message. Let me know if you need anything else!",
+      createdAt: Date.now() - 1000,
+      updatedAt: Date.now() - 1000,
+    },
+  ];
+
+  // State
+  let templates = [];
+  let activeTag = "ALL";
+  let searchQuery = "";
+  let editingId = null;
+  let currentTheme = "auto";
+  let toastTimer = null;
+  let lastDeleted = null;
+
+  // DOM Elements
+  const boardEl = document.getElementById("board");
+  const emptyStateEl = document.getElementById("emptyState");
+  const emptyTitleEl = document.getElementById("emptyTitle");
+  const emptySubtitleEl = document.getElementById("emptySubtitle");
+  const emptyAddBtn = document.getElementById("emptyAddBtn");
+  const tagsBarEl = document.getElementById("tagsBar");
+  const searchInput = document.getElementById("searchInput");
+  const clearSearchBtn = document.getElementById("clearSearchBtn");
+  const countBadge = document.getElementById("countBadge");
+
+  const addBtn = document.getElementById("addBtn");
+  const shortcutBtn = document.getElementById("shortcutBtn");
+  const themeBtn = document.getElementById("themeBtn");
+  const themeIcon = document.getElementById("themeIcon");
+
+  const editorOverlay = document.getElementById("editorOverlay");
+  const editorTitle = document.getElementById("editorTitle");
+  const editorForm = document.getElementById("editorForm");
+  const titleInput = document.getElementById("titleInput");
+  const tagInput = document.getElementById("tagInput");
+  const tagSuggestions = document.getElementById("tagSuggestions");
+  const textInput = document.getElementById("textInput");
+  const charCount = document.getElementById("charCount");
+  const closeEditorBtn = document.getElementById("closeEditorBtn");
+  const cancelEditorBtn = document.getElementById("cancelEditorBtn");
+  const saveEditorBtn = document.getElementById("saveEditorBtn");
+
+  const toastEl = document.getElementById("toast");
+  const toastMessage = document.getElementById("toastMessage");
+  const toastAction = document.getElementById("toastAction");
+
+  // Storage Adapter (chrome.storage.sync with localStorage fallback for local preview)
+  const hasChromeSync = typeof chrome !== "undefined" && chrome.storage && chrome.storage.sync;
+
+  const storage = {
+    async getAll() {
+      if (hasChromeSync) {
+        return new Promise((resolve, reject) => {
+          chrome.storage.sync.get(null, (items) => {
+            if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+            else resolve(items || {});
+          });
+        });
+      }
+      const out = {};
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        try {
+          out[k] = JSON.parse(localStorage.getItem(k));
+        } catch {
+          out[k] = localStorage.getItem(k);
+        }
+      }
+      return out;
+    },
+
+    async set(obj) {
+      if (hasChromeSync) {
+        return new Promise((resolve, reject) => {
+          chrome.storage.sync.set(obj, () => {
+            if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+            else resolve();
+          });
+        });
+      }
+      Object.entries(obj).forEach(([k, v]) => localStorage.setItem(k, JSON.stringify(v)));
+    },
+
+    async remove(key) {
+      if (hasChromeSync) {
+        return new Promise((resolve, reject) => {
+          chrome.storage.sync.remove(key, () => {
+            if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+            else resolve();
+          });
+        });
+      }
+      localStorage.removeItem(key);
+    },
+  };
+
+  // Helpers
+  function generateId() {
+    if (typeof crypto !== "undefined" && crypto.randomUUID) {
+      return crypto.randomUUID().slice(0, 8);
+    }
+    return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  }
+
+  function byteSize(obj) {
+    return new Blob([JSON.stringify(obj)]).size;
+  }
+
+  function applyTheme(theme) {
+    currentTheme = theme;
+    if (theme === "auto") {
+      document.documentElement.removeAttribute("data-theme");
+      themeBtn.title = "Theme: Auto (click for Light)";
+      themeIcon.innerHTML =
+        '<circle cx="12" cy="12" r="9"></circle><path d="M12 3v18"></path><path d="M12 7.5a4.5 4.5 0 0 1 0 9"></path>';
+    } else if (theme === "light") {
+      document.documentElement.setAttribute("data-theme", "light");
+      themeBtn.title = "Theme: Light (click for Dark)";
+      themeIcon.innerHTML =
+        '<circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>';
+    } else {
+      document.documentElement.setAttribute("data-theme", "dark");
+      themeBtn.title = "Theme: Dark (click for Auto)";
+      themeIcon.innerHTML =
+        '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>';
+    }
+  }
+
+  function showToast(message, actionLabel = null, onAction = null, duration = 2200) {
+    clearTimeout(toastTimer);
+    toastMessage.textContent = message;
+
+    if (actionLabel && onAction) {
+      toastAction.textContent = actionLabel;
+      toastAction.classList.remove("hidden");
+      toastAction.onclick = () => {
+        clearTimeout(toastTimer);
+        toastEl.classList.add("hidden");
+        onAction();
+      };
+    } else {
+      toastAction.classList.add("hidden");
+      toastAction.onclick = null;
+    }
+
+    toastEl.classList.remove("hidden");
+    toastTimer = setTimeout(() => {
+      toastEl.classList.add("hidden");
+    }, duration);
+  }
+
+  async function copyText(text, cardEl = null) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const helper = document.createElement("textarea");
+      helper.value = text;
+      helper.style.position = "fixed";
+      helper.style.opacity = "0";
+      document.body.appendChild(helper);
+      helper.select();
+      document.execCommand("copy");
+      document.body.removeChild(helper);
+    }
+
+    if (cardEl) {
+      cardEl.classList.add("copied");
+      setTimeout(() => cardEl.classList.remove("copied"), 650);
+    }
+    showToast("Copied to clipboard ✓", null, null, 1600);
+  }
+
+  // Load Data
+  async function loadData() {
+    const all = await storage.getAll();
+    applyTheme(all[THEME_KEY] || "auto");
+
+    const loaded = Object.entries(all)
+      .filter(([key, val]) => key.startsWith(PREFIX) && val && typeof val.text === "string")
+      .map(([, val]) => val);
+
+    if (!all[INIT_KEY] && loaded.length === 0) {
+      const seed = { [INIT_KEY]: true };
+      DEFAULT_TEMPLATES.forEach((tpl) => {
+        seed[PREFIX + tpl.id] = tpl;
+      });
+      await storage.set(seed);
+      templates = [...DEFAULT_TEMPLATES];
+    } else {
+      templates = loaded;
+    }
+
+    sortTemplates();
+    render();
+  }
+
+  function sortTemplates() {
+    templates.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+  }
+
+  function getUniqueTags() {
+    const set = new Set();
+    templates.forEach((t) => {
+      if (t.tag && t.tag.trim()) set.add(t.tag.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }
+
+  function getFilteredTemplates() {
+    const q = searchQuery.trim().toLowerCase();
+    return templates.filter((t) => {
+      const matchesTag = activeTag === "ALL" || (t.tag || "").trim() === activeTag;
+      if (!matchesTag) return false;
+      if (!q) return true;
+      return (
+        (t.title || "").toLowerCase().includes(q) ||
+        (t.text || "").toLowerCase().includes(q) ||
+        (t.tag || "").toLowerCase().includes(q)
+      );
+    });
+  }
+
+  // Rendering
+  function renderTags() {
+    const tags = getUniqueTags();
+
+    // Update datalist for editor
+    tagSuggestions.innerHTML = "";
+    tags.forEach((tag) => {
+      const opt = document.createElement("option");
+      opt.value = tag;
+      tagSuggestions.appendChild(opt);
+    });
+
+    if (tags.length === 0) {
+      tagsBarEl.classList.add("hidden");
+      activeTag = "ALL";
+      return;
+    }
+
+    if (activeTag !== "ALL" && !tags.includes(activeTag)) {
+      activeTag = "ALL";
+    }
+
+    tagsBarEl.classList.remove("hidden");
+    tagsBarEl.innerHTML = "";
+
+    const allPill = createTagPill("All", "ALL");
+    tagsBarEl.appendChild(allPill);
+
+    tags.forEach((tag) => {
+      tagsBarEl.appendChild(createTagPill(tag, tag));
+    });
+  }
+
+  function createTagPill(label, value) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tag-pill" + (activeTag === value ? " active" : "");
+    btn.textContent = label;
+    btn.setAttribute("role", "tab");
+    btn.setAttribute("aria-selected", String(activeTag === value));
+    btn.addEventListener("click", () => {
+      activeTag = value;
+      render();
+    });
+    return btn;
+  }
+
+  function createCard(tpl) {
+    const card = document.createElement("article");
+    const hasHeader = Boolean((tpl.title && tpl.title.trim()) || (tpl.tag && tpl.tag.trim()));
+    card.className = "card" + (hasHeader ? "" : " no-header");
+    card.title = "Click to copy";
+
+    card.addEventListener("click", () => copyText(tpl.text, card));
+
+    const actions = document.createElement("div");
+    actions.className = "card-actions";
+
+    const copyBtn = document.createElement("button");
+    copyBtn.type = "button";
+    copyBtn.className = "card-btn copy-btn";
+    copyBtn.title = "Copy";
+    copyBtn.setAttribute("aria-label", "Copy template");
+    copyBtn.innerHTML =
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path></svg>';
+    copyBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      copyText(tpl.text, card);
+    });
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "card-btn edit-btn";
+    editBtn.title = "Edit";
+    editBtn.setAttribute("aria-label", "Edit template");
+    editBtn.innerHTML =
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>';
+    editBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openEditor(tpl);
+    });
+
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "card-btn delete-btn";
+    deleteBtn.title = "Delete";
+    deleteBtn.setAttribute("aria-label", "Delete template");
+    deleteBtn.innerHTML =
+      '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>';
+    deleteBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      deleteTemplate(tpl.id);
+    });
+
+    actions.append(copyBtn, editBtn, deleteBtn);
+
+    if (hasHeader) {
+      const top = document.createElement("div");
+      top.className = "card-top";
+
+      const meta = document.createElement("div");
+      meta.className = "card-meta";
+
+      if (tpl.title && tpl.title.trim()) {
+        const titleEl = document.createElement("span");
+        titleEl.className = "card-title";
+        titleEl.dir = "auto";
+        titleEl.textContent = tpl.title.trim();
+        meta.appendChild(titleEl);
+      }
+
+      if (tpl.tag && tpl.tag.trim()) {
+        const tagEl = document.createElement("span");
+        tagEl.className = "card-tag";
+        tagEl.dir = "auto";
+        tagEl.textContent = tpl.tag.trim();
+        meta.appendChild(tagEl);
+      }
+
+      top.append(meta, actions);
+      card.appendChild(top);
+    } else {
+      card.appendChild(actions);
+    }
+
+    const textEl = document.createElement("div");
+    textEl.className = "card-text";
+    textEl.dir = "auto";
+    textEl.textContent = tpl.text;
+    card.appendChild(textEl);
+
+    return card;
+  }
+
+  function render() {
+    renderTags();
+    const filtered = getFilteredTemplates();
+    boardEl.innerHTML = "";
+
+    const total = templates.length;
+    countBadge.textContent = total === 1 ? "1 template" : `${total} templates`;
+
+    if (filtered.length === 0) {
+      boardEl.classList.add("hidden");
+      emptyStateEl.classList.remove("hidden");
+
+      if (templates.length === 0) {
+        emptyTitleEl.textContent = "No templates yet";
+        emptySubtitleEl.textContent = "Save your frequently used sentences and copy them with one click.";
+        emptyAddBtn.classList.remove("hidden");
+      } else {
+        emptyTitleEl.textContent = "No matching templates";
+        emptySubtitleEl.textContent = "Try a different search word or switch back to All tags.";
+        emptyAddBtn.classList.add("hidden");
+      }
+      return;
+    }
+
+    emptyStateEl.classList.add("hidden");
+    boardEl.classList.remove("hidden");
+
+    const frag = document.createDocumentFragment();
+    filtered.forEach((tpl) => frag.appendChild(createCard(tpl)));
+    boardEl.appendChild(frag);
+  }
+
+  // CRUD Operations
+  function openEditor(tpl = null) {
+    editingId = tpl ? tpl.id : null;
+    editorTitle.textContent = tpl ? "Edit Template" : "New Template";
+    saveEditorBtn.textContent = tpl ? "Save Changes" : "Save Template";
+    titleInput.value = tpl ? tpl.title || "" : "";
+    tagInput.value = tpl ? tpl.tag || "" : activeTag !== "ALL" ? activeTag : "";
+    textInput.value = tpl ? tpl.text || "" : "";
+    updateCharCount();
+
+    editorOverlay.classList.remove("hidden");
+    textInput.focus();
+  }
+
+  function closeEditor() {
+    editorOverlay.classList.add("hidden");
+    editingId = null;
+    searchInput.focus();
+  }
+
+  function updateCharCount() {
+    const len = textInput.value.length;
+    charCount.textContent = len === 1 ? "1 char" : `${len} chars`;
+  }
+
+  async function saveTemplate(e) {
+    e.preventDefault();
+    const text = textInput.value.trim();
+    if (!text) {
+      textInput.focus();
+      return;
+    }
+
+    const now = Date.now();
+    const existing = editingId ? templates.find((t) => t.id === editingId) : null;
+
+    const item = {
+      id: existing ? existing.id : generateId(),
+      title: titleInput.value.trim(),
+      tag: tagInput.value.trim(),
+      text,
+      createdAt: existing ? existing.createdAt : now,
+      updatedAt: now,
+    };
+
+    if (byteSize(item) > MAX_SYNC_ITEM_BYTES) {
+      showToast("Template is too long for Chrome Sync (max ~7 KB)", null, null, 3200);
+      return;
+    }
+
+    try {
+      await storage.set({ [PREFIX + item.id]: item, [INIT_KEY]: true });
+      if (existing) {
+        templates = templates.map((t) => (t.id === item.id ? item : t));
+        showToast("Template updated ✓");
+      } else {
+        templates.unshift(item);
+        showToast("Template added ✓");
+      }
+      sortTemplates();
+      closeEditor();
+      render();
+    } catch (err) {
+      showToast("Sync storage full. Try shortening or deleting old items.", null, null, 3500);
+      console.error(err);
+    }
+  }
+
+  async function deleteTemplate(id) {
+    const target = templates.find((t) => t.id === id);
+    if (!target) return;
+
+    lastDeleted = target;
+    templates = templates.filter((t) => t.id !== id);
+    render();
+
+    try {
+      await storage.remove(PREFIX + id);
+      showToast(
+        "Template deleted",
+        "Undo",
+        async () => {
+          if (!lastDeleted) return;
+          const restored = lastDeleted;
+          lastDeleted = null;
+          await storage.set({ [PREFIX + restored.id]: restored });
+          templates.push(restored);
+          sortTemplates();
+          render();
+          showToast("Template restored ✓");
+        },
+        4500
+      );
+    } catch (err) {
+      templates.push(target);
+      sortTemplates();
+      render();
+      showToast("Could not delete template");
+      console.error(err);
+    }
+  }
+
+  // Event Listeners
+  addBtn.addEventListener("click", () => openEditor());
+  emptyAddBtn.addEventListener("click", () => openEditor());
+  closeEditorBtn.addEventListener("click", closeEditor);
+  cancelEditorBtn.addEventListener("click", closeEditor);
+  editorForm.addEventListener("submit", saveTemplate);
+  textInput.addEventListener("input", updateCharCount);
+
+  editorOverlay.addEventListener("click", (e) => {
+    if (e.target === editorOverlay) closeEditor();
+  });
+
+  textInput.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+      editorForm.requestSubmit();
+    }
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!editorOverlay.classList.contains("hidden")) {
+        e.preventDefault();
+        closeEditor();
+      } else if (searchQuery) {
+        searchQuery = "";
+        searchInput.value = "";
+        clearSearchBtn.classList.add("hidden");
+        render();
+      }
+    }
+  });
+
+  searchInput.addEventListener("input", () => {
+    searchQuery = searchInput.value;
+    clearSearchBtn.classList.toggle("hidden", !searchQuery);
+    render();
+  });
+
+  clearSearchBtn.addEventListener("click", () => {
+    searchQuery = "";
+    searchInput.value = "";
+    clearSearchBtn.classList.add("hidden");
+    render();
+    searchInput.focus();
+  });
+
+  themeBtn.addEventListener("click", async () => {
+    const order = ["auto", "light", "dark"];
+    const next = order[(order.indexOf(currentTheme) + 1) % order.length];
+    applyTheme(next);
+    await storage.set({ [THEME_KEY]: next });
+  });
+
+  shortcutBtn.addEventListener("click", () => {
+    if (typeof chrome !== "undefined" && chrome.tabs && chrome.tabs.create) {
+      chrome.tabs.create({ url: "chrome://extensions/shortcuts" });
+    } else {
+      showToast("Open chrome://extensions/shortcuts in Chrome");
+    }
+  });
+
+  // Init
+  loadData().then(() => {
+    searchInput.focus();
+  });
+})();
