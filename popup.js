@@ -3,10 +3,16 @@
   const INIT_KEY = "meta_initialized";
   const THEME_KEY = "pref_theme";
   const TEXT_SIZE_KEY = "pref_text_size";
+  const POPUP_SIZE_KEY = "pref_popup_size";
   const MAX_SYNC_ITEM_BYTES = 7500;
   const TEXT_SIZES = ["sm", "md", "lg"];
   const TEXT_SIZE_LABELS = { sm: "Small", md: "Medium", lg: "Large" };
   const TAG_COLOR_COUNT = 12;
+  const DEFAULT_POPUP_SIZE = { width: 380, height: 540 };
+  const MIN_POPUP_WIDTH = 320;
+  const MAX_POPUP_WIDTH = 800;
+  const MIN_POPUP_HEIGHT = 340;
+  const MAX_POPUP_HEIGHT = 600;
 
   const DEFAULT_TEMPLATES = [
     {
@@ -75,6 +81,11 @@
   const toastMessage = document.getElementById("toastMessage");
   const toastAction = document.getElementById("toastAction");
 
+  const resizeLeft = document.getElementById("resizeLeft");
+  const resizeBottom = document.getElementById("resizeBottom");
+  const resizeCorner = document.getElementById("resizeCorner");
+  const sizeIndicator = document.getElementById("sizeIndicator");
+
   // Storage Adapter (chrome.storage.sync with localStorage fallback for local preview)
   const hasChromeSync = typeof chrome !== "undefined" && chrome.storage && chrome.storage.sync;
 
@@ -140,6 +151,105 @@
   function canReorder() {
     return activeTag === "ALL" && !searchQuery.trim() && templates.length > 1;
   }
+
+  function clampPopupSize(width, height) {
+    return {
+      width: Math.round(Math.min(MAX_POPUP_WIDTH, Math.max(MIN_POPUP_WIDTH, width))),
+      height: Math.round(Math.min(MAX_POPUP_HEIGHT, Math.max(MIN_POPUP_HEIGHT, height))),
+    };
+  }
+
+  let currentPopupSize = { ...DEFAULT_POPUP_SIZE };
+
+  function applyPopupSize(width, height) {
+    const clamped = clampPopupSize(width, height);
+    currentPopupSize = clamped;
+    document.documentElement.style.setProperty("--popup-width", `${clamped.width}px`);
+    document.documentElement.style.setProperty("--popup-height", `${clamped.height}px`);
+  }
+
+  function loadSavedPopupSizeSync() {
+    try {
+      const raw = localStorage.getItem(POPUP_SIZE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed.width === "number" && typeof parsed.height === "number") {
+          applyPopupSize(parsed.width, parsed.height);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  function savePopupSize(size) {
+    const clamped = clampPopupSize(size.width, size.height);
+    try {
+      localStorage.setItem(POPUP_SIZE_KEY, JSON.stringify(clamped));
+    } catch {
+      // ignore
+    }
+    if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.set({ [POPUP_SIZE_KEY]: clamped });
+    }
+  }
+
+  function initResizeHandles() {
+    function startResize(mode, e) {
+      e.preventDefault();
+      const startX = e.screenX;
+      const startY = e.screenY;
+      const startW = currentPopupSize.width;
+      const startH = currentPopupSize.height;
+
+      document.body.classList.add("resizing");
+      sizeIndicator.textContent = `${startW} × ${startH}`;
+      sizeIndicator.classList.remove("hidden");
+
+      function onMove(ev) {
+        let nextW = startW;
+        let nextH = startH;
+        if (mode === "left" || mode === "corner") {
+          nextW = startW + (startX - ev.screenX);
+        }
+        if (mode === "bottom" || mode === "corner") {
+          nextH = startH + (ev.screenY - startY);
+        }
+        applyPopupSize(nextW, nextH);
+        sizeIndicator.textContent = `${currentPopupSize.width} × ${currentPopupSize.height}`;
+      }
+
+      function onUp() {
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+        document.body.classList.remove("resizing");
+        sizeIndicator.classList.add("hidden");
+        savePopupSize(currentPopupSize);
+      }
+
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    }
+
+    function resetSize() {
+      applyPopupSize(DEFAULT_POPUP_SIZE.width, DEFAULT_POPUP_SIZE.height);
+      savePopupSize(currentPopupSize);
+      showToast(`Size reset (${DEFAULT_POPUP_SIZE.width} × ${DEFAULT_POPUP_SIZE.height})`, null, null, 1500);
+    }
+
+    resizeLeft.addEventListener("pointerdown", (e) => startResize("left", e));
+    resizeBottom.addEventListener("pointerdown", (e) => startResize("bottom", e));
+    resizeCorner.addEventListener("pointerdown", (e) => startResize("corner", e));
+
+    resizeLeft.addEventListener("dblclick", resetSize);
+    resizeBottom.addEventListener("dblclick", resetSize);
+    resizeCorner.addEventListener("dblclick", resetSize);
+  }
+
+  // Apply saved popup dimensions immediately to prevent open flicker
+  loadSavedPopupSizeSync();
 
   function applyTheme(theme) {
     currentTheme = theme;
@@ -786,5 +896,19 @@
   });
 
   // Init (keep focus on board so pressing 1-9 works immediately on popup open)
+  initResizeHandles();
+  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+    chrome.storage.local.get(POPUP_SIZE_KEY, (res) => {
+      const saved = res && res[POPUP_SIZE_KEY];
+      if (saved && typeof saved.width === "number" && typeof saved.height === "number") {
+        applyPopupSize(saved.width, saved.height);
+        try {
+          localStorage.setItem(POPUP_SIZE_KEY, JSON.stringify(currentPopupSize));
+        } catch {
+          // ignore
+        }
+      }
+    });
+  }
   loadData();
 })();
