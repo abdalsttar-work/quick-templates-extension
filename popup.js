@@ -6,6 +6,7 @@
   const MAX_SYNC_ITEM_BYTES = 7500;
   const TEXT_SIZES = ["sm", "md", "lg"];
   const TEXT_SIZE_LABELS = { sm: "Small", md: "Medium", lg: "Large" };
+  const TAG_COLOR_COUNT = 12;
 
   const DEFAULT_TEMPLATES = [
     {
@@ -39,6 +40,7 @@
   let toastTimer = null;
   let lastDeleted = null;
   let draggedId = null;
+  let tagColorMap = new Map();
 
   // DOM Elements
   const boardEl = document.getElementById("board");
@@ -269,6 +271,36 @@
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }
 
+  function hashTag(str) {
+    let h = 0;
+    for (let i = 0; i < str.length; i++) {
+      h = (h * 31 + str.charCodeAt(i)) >>> 0;
+    }
+    return h % TAG_COLOR_COUNT;
+  }
+
+  function buildTagColorMap(tags) {
+    const map = new Map();
+    const used = new Set();
+    tags.forEach((tag) => {
+      let idx = hashTag(tag.toLowerCase());
+      if (used.size < TAG_COLOR_COUNT) {
+        while (used.has(idx)) {
+          idx = (idx + 1) % TAG_COLOR_COUNT;
+        }
+        used.add(idx);
+      }
+      map.set(tag, idx);
+    });
+    tagColorMap = map;
+  }
+
+  function getTagColorIndex(tag) {
+    const clean = (tag || "").trim();
+    if (!clean) return 0;
+    return tagColorMap.has(clean) ? tagColorMap.get(clean) : hashTag(clean.toLowerCase());
+  }
+
   function getFilteredTemplates() {
     const q = searchQuery.trim().toLowerCase();
     return templates.filter((t) => {
@@ -286,6 +318,7 @@
   // Rendering
   function renderTags() {
     const tags = getUniqueTags();
+    buildTagColorMap(tags);
 
     tagSuggestions.innerHTML = "";
     tags.forEach((tag) => {
@@ -318,6 +351,9 @@
     btn.type = "button";
     btn.className = "tag-pill" + (activeTag === value ? " active" : "");
     btn.textContent = label;
+    if (value !== "ALL") {
+      btn.dataset.tagColor = String(getTagColorIndex(value));
+    }
     btn.setAttribute("role", "tab");
     btn.setAttribute("aria-selected", String(activeTag === value));
     btn.addEventListener("click", () => {
@@ -478,6 +514,7 @@
       const tagEl = document.createElement("span");
       tagEl.className = "card-tag";
       tagEl.dir = "auto";
+      tagEl.dataset.tagColor = String(getTagColorIndex(tpl.tag));
       tagEl.textContent = tpl.tag.trim();
       meta.appendChild(tagEl);
     }
@@ -566,7 +603,7 @@
       title: titleInput.value.trim(),
       tag: tagInput.value.trim(),
       text,
-      order: existing && typeof existing.order === "number" ? existing.order : -1,
+      order: existing && typeof existing.order === "number" ? existing.order : templates.length,
       createdAt: existing ? existing.createdAt : now,
       updatedAt: now,
     };
@@ -582,14 +619,17 @@
         templates = templates.map((t) => (t.id === item.id ? item : t));
         showToast("Template updated ✓");
       } else {
-        templates.unshift(item);
-        await storage.set({ [INIT_KEY]: true });
+        templates.push(item);
+        await storage.set({ [PREFIX + item.id]: item, [INIT_KEY]: true });
         await persistOrder();
         showToast("Template added ✓");
       }
       sortTemplates();
       closeEditor();
       render();
+      if (!existing) {
+        boardEl.scrollTop = boardEl.scrollHeight;
+      }
     } catch (err) {
       showToast("Sync storage full. Try shortening or deleting old items.", null, null, 3500);
       console.error(err);

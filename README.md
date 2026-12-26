@@ -10,7 +10,7 @@ A fast, lightweight Google Chrome extension (Manifest V3) for storing and copyin
 - **Drag & Drop Reordering:** Drag any template card using its handle to arrange your quotes in the exact order you want (synced automatically).
 - **Text Size Control:** Cycle between **Small**, **Medium**, and **Large** text sizes directly from the `Aa` button in the header.
 - **Add, Edit & Delete:** Clean inline modal for creating/editing templates (`Ctrl + Enter` to save), plus instant delete with a **4.5-second Undo** toast.
-- **Instant Search & Tags:** Start typing any letter (or press `/`) to search immediately; filter templates quickly using clickable tag pills.
+- **Instant Search & Color-Coded Tags:** Start typing any letter (or press `/`) to search immediately; filter templates quickly using color-coded tag pills (each tag automatically gets a unique Light/Dark-adaptive color).
 - **Customizable Keyboard Shortcut:** Open the board from anywhere using `Alt + Shift + T` (default), or click the keyboard icon in the header to set your own shortcut in Chrome.
 - **Chrome Sync (`chrome.storage.sync`):** Your templates sync automatically across all devices signed into your Chrome profile — no backend or account setup needed.
 - **Auto RTL / LTR Support:** Automatically aligns Arabic and English text per card and input field (`dir="auto"`).
