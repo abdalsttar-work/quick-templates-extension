@@ -60,6 +60,7 @@
   const countBadge = document.getElementById("countBadge");
 
   const addBtn = document.getElementById("addBtn");
+  const sidePanelBtn = document.getElementById("sidePanelBtn");
   const textSizeBtn = document.getElementById("textSizeBtn");
   const shortcutBtn = document.getElementById("shortcutBtn");
   const themeBtn = document.getElementById("themeBtn");
@@ -248,8 +249,22 @@
     resizeCorner.addEventListener("dblclick", resetSize);
   }
 
-  // Apply saved popup dimensions immediately to prevent open flicker
-  loadSavedPopupSizeSync();
+  const isSidePanel = new URLSearchParams(window.location.search).get("mode") === "sidepanel";
+  if (isSidePanel) {
+    document.documentElement.setAttribute("data-mode", "sidepanel");
+  }
+
+  let currentWindowId = null;
+  if (!isSidePanel && typeof chrome !== "undefined" && chrome.windows && chrome.windows.getCurrent) {
+    chrome.windows.getCurrent((win) => {
+      if (win) currentWindowId = win.id;
+    });
+  }
+
+  // Apply saved popup dimensions immediately to prevent open flicker (popup mode only)
+  if (!isSidePanel) {
+    loadSavedPopupSizeSync();
+  }
 
   function applyTheme(theme) {
     currentTheme = theme;
@@ -873,6 +888,25 @@
     searchInput.focus();
   });
 
+  sidePanelBtn.addEventListener("click", async () => {
+    if (typeof chrome === "undefined" || !chrome.sidePanel || !chrome.sidePanel.open) {
+      showToast("Side Panel requires Chrome 116+");
+      return;
+    }
+    try {
+      if (currentWindowId !== null) {
+        await chrome.sidePanel.open({ windowId: currentWindowId });
+      } else {
+        const win = await chrome.windows.getCurrent();
+        await chrome.sidePanel.open({ windowId: win.id });
+      }
+      window.close();
+    } catch (err) {
+      console.error(err);
+      showToast("Could not open Side Panel");
+    }
+  });
+
   textSizeBtn.addEventListener("click", async () => {
     const next = TEXT_SIZES[(TEXT_SIZES.indexOf(currentTextSize) + 1) % TEXT_SIZES.length];
     applyTextSize(next);
@@ -896,19 +930,30 @@
   });
 
   // Init (keep focus on board so pressing 1-9 works immediately on popup open)
-  initResizeHandles();
-  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
-    chrome.storage.local.get(POPUP_SIZE_KEY, (res) => {
-      const saved = res && res[POPUP_SIZE_KEY];
-      if (saved && typeof saved.width === "number" && typeof saved.height === "number") {
-        applyPopupSize(saved.width, saved.height);
-        try {
-          localStorage.setItem(POPUP_SIZE_KEY, JSON.stringify(currentPopupSize));
-        } catch {
-          // ignore
+  if (!isSidePanel) {
+    initResizeHandles();
+    if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
+      chrome.storage.local.get(POPUP_SIZE_KEY, (res) => {
+        const saved = res && res[POPUP_SIZE_KEY];
+        if (saved && typeof saved.width === "number" && typeof saved.height === "number") {
+          applyPopupSize(saved.width, saved.height);
+          try {
+            localStorage.setItem(POPUP_SIZE_KEY, JSON.stringify(currentPopupSize));
+          } catch {
+            // ignore
+          }
         }
+      });
+    }
+  }
+
+  if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.onChanged) {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+      if (areaName === "sync") {
+        loadData();
       }
     });
   }
+
   loadData();
 })();
