@@ -2,7 +2,10 @@
   const PREFIX = "tpl_";
   const INIT_KEY = "meta_initialized";
   const THEME_KEY = "pref_theme";
+  const TEXT_SIZE_KEY = "pref_text_size";
   const MAX_SYNC_ITEM_BYTES = 7500;
+  const TEXT_SIZES = ["sm", "md", "lg"];
+  const TEXT_SIZE_LABELS = { sm: "Small", md: "Medium", lg: "Large" };
 
   const DEFAULT_TEMPLATES = [
     {
@@ -10,6 +13,7 @@
       title: "رد سريع",
       tag: "عام",
       text: "أهلاً بك! تم استلام رسالتك وجاري المراجعة، وهتواصل معاك في أقرب وقت.",
+      order: 0,
       createdAt: Date.now() - 2000,
       updatedAt: Date.now() - 2000,
     },
@@ -18,6 +22,7 @@
       title: "Quick Follow-up",
       tag: "Work",
       text: "Hi there,\nJust following up on my previous message. Let me know if you need anything else!",
+      order: 1,
       createdAt: Date.now() - 1000,
       updatedAt: Date.now() - 1000,
     },
@@ -25,12 +30,15 @@
 
   // State
   let templates = [];
+  let visibleTemplates = [];
   let activeTag = "ALL";
   let searchQuery = "";
   let editingId = null;
   let currentTheme = "auto";
+  let currentTextSize = "md";
   let toastTimer = null;
   let lastDeleted = null;
+  let draggedId = null;
 
   // DOM Elements
   const boardEl = document.getElementById("board");
@@ -44,6 +52,7 @@
   const countBadge = document.getElementById("countBadge");
 
   const addBtn = document.getElementById("addBtn");
+  const textSizeBtn = document.getElementById("textSizeBtn");
   const shortcutBtn = document.getElementById("shortcutBtn");
   const themeBtn = document.getElementById("themeBtn");
   const themeIcon = document.getElementById("themeIcon");
@@ -126,6 +135,10 @@
     return new Blob([JSON.stringify(obj)]).size;
   }
 
+  function canReorder() {
+    return activeTag === "ALL" && !searchQuery.trim() && templates.length > 1;
+  }
+
   function applyTheme(theme) {
     currentTheme = theme;
     if (theme === "auto") {
@@ -144,6 +157,15 @@
       themeIcon.innerHTML =
         '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>';
     }
+  }
+
+  function applyTextSize(size) {
+    const valid = TEXT_SIZES.includes(size) ? size : "md";
+    currentTextSize = valid;
+    document.documentElement.setAttribute("data-text-size", valid);
+    textSizeBtn.dataset.size = valid;
+    const nextSize = TEXT_SIZES[(TEXT_SIZES.indexOf(valid) + 1) % TEXT_SIZES.length];
+    textSizeBtn.title = `Text size: ${TEXT_SIZE_LABELS[valid]} (click for ${TEXT_SIZE_LABELS[nextSize]})`;
   }
 
   function showToast(message, actionLabel = null, onAction = null, duration = 2200) {
@@ -169,7 +191,7 @@
     }, duration);
   }
 
-  async function copyText(text, cardEl = null) {
+  async function copyText(text, cardEl = null, label = "Copied to clipboard ✓") {
     try {
       await navigator.clipboard.writeText(text);
     } catch {
@@ -187,13 +209,14 @@
       cardEl.classList.add("copied");
       setTimeout(() => cardEl.classList.remove("copied"), 650);
     }
-    showToast("Copied to clipboard ✓", null, null, 1600);
+    showToast(label, null, null, 1600);
   }
 
   // Load Data
   async function loadData() {
     const all = await storage.getAll();
     applyTheme(all[THEME_KEY] || "auto");
+    applyTextSize(all[TEXT_SIZE_KEY] || "md");
 
     const loaded = Object.entries(all)
       .filter(([key, val]) => key.startsWith(PREFIX) && val && typeof val.text === "string")
@@ -215,7 +238,27 @@
   }
 
   function sortTemplates() {
-    templates.sort((a, b) => (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0));
+    templates.sort((a, b) => {
+      const aHasOrder = typeof a.order === "number";
+      const bHasOrder = typeof b.order === "number";
+      if (aHasOrder && bHasOrder) return a.order - b.order;
+      if (aHasOrder) return -1;
+      if (bHasOrder) return 1;
+      return (b.updatedAt || b.createdAt || 0) - (a.updatedAt || a.createdAt || 0);
+    });
+  }
+
+  async function persistOrder() {
+    const updates = {};
+    templates.forEach((tpl, idx) => {
+      if (tpl.order !== idx) {
+        tpl.order = idx;
+        updates[PREFIX + tpl.id] = tpl;
+      }
+    });
+    if (Object.keys(updates).length > 0) {
+      await storage.set(updates);
+    }
   }
 
   function getUniqueTags() {
@@ -244,7 +287,6 @@
   function renderTags() {
     const tags = getUniqueTags();
 
-    // Update datalist for editor
     tagSuggestions.innerHTML = "";
     tags.forEach((tag) => {
       const opt = document.createElement("option");
@@ -265,9 +307,7 @@
     tagsBarEl.classList.remove("hidden");
     tagsBarEl.innerHTML = "";
 
-    const allPill = createTagPill("All", "ALL");
-    tagsBarEl.appendChild(allPill);
-
+    tagsBarEl.appendChild(createTagPill("All", "ALL"));
     tags.forEach((tag) => {
       tagsBarEl.appendChild(createTagPill(tag, tag));
     });
@@ -287,11 +327,77 @@
     return btn;
   }
 
-  function createCard(tpl) {
+  function clearDragIndicators() {
+    boardEl.querySelectorAll(".card").forEach((el) => {
+      el.classList.remove("drag-over-top", "drag-over-bottom");
+    });
+  }
+
+  function createCard(tpl, index) {
     const card = document.createElement("article");
-    const hasHeader = Boolean((tpl.title && tpl.title.trim()) || (tpl.tag && tpl.tag.trim()));
-    card.className = "card" + (hasHeader ? "" : " no-header");
-    card.title = "Click to copy";
+    const reorderable = canReorder();
+    const hotkeyNum = index < 9 ? index + 1 : null;
+
+    card.className = "card";
+    card.dataset.id = tpl.id;
+    card.title = hotkeyNum ? `Click or press ${hotkeyNum} to copy` : "Click to copy";
+
+    if (reorderable) {
+      card.draggable = true;
+
+      card.addEventListener("dragstart", (e) => {
+        draggedId = tpl.id;
+        card.classList.add("dragging");
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", tpl.id);
+      });
+
+      card.addEventListener("dragend", () => {
+        draggedId = null;
+        card.classList.remove("dragging");
+        clearDragIndicators();
+      });
+
+      card.addEventListener("dragover", (e) => {
+        if (!draggedId || draggedId === tpl.id) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "move";
+        clearDragIndicators();
+        const rect = card.getBoundingClientRect();
+        const isTopHalf = e.clientY < rect.top + rect.height / 2;
+        card.classList.add(isTopHalf ? "drag-over-top" : "drag-over-bottom");
+      });
+
+      card.addEventListener("dragleave", () => {
+        card.classList.remove("drag-over-top", "drag-over-bottom");
+      });
+
+      card.addEventListener("drop", async (e) => {
+        e.preventDefault();
+        const sourceId = draggedId || e.dataTransfer.getData("text/plain");
+        clearDragIndicators();
+        if (!sourceId || sourceId === tpl.id) return;
+
+        const fromIdx = templates.findIndex((t) => t.id === sourceId);
+        let toIdx = templates.findIndex((t) => t.id === tpl.id);
+        if (fromIdx === -1 || toIdx === -1) return;
+
+        const rect = card.getBoundingClientRect();
+        const insertAfter = e.clientY >= rect.top + rect.height / 2;
+
+        const [moved] = templates.splice(fromIdx, 1);
+        toIdx = templates.findIndex((t) => t.id === tpl.id);
+        templates.splice(insertAfter ? toIdx + 1 : toIdx, 0, moved);
+
+        render();
+        try {
+          await persistOrder();
+        } catch (err) {
+          console.error(err);
+          showToast("Could not save new order");
+        }
+      });
+    }
 
     card.addEventListener("click", () => copyText(tpl.text, card));
 
@@ -336,34 +442,48 @@
 
     actions.append(copyBtn, editBtn, deleteBtn);
 
-    if (hasHeader) {
-      const top = document.createElement("div");
-      top.className = "card-top";
+    const top = document.createElement("div");
+    top.className = "card-top";
 
-      const meta = document.createElement("div");
-      meta.className = "card-meta";
+    const meta = document.createElement("div");
+    meta.className = "card-meta";
 
-      if (tpl.title && tpl.title.trim()) {
-        const titleEl = document.createElement("span");
-        titleEl.className = "card-title";
-        titleEl.dir = "auto";
-        titleEl.textContent = tpl.title.trim();
-        meta.appendChild(titleEl);
-      }
-
-      if (tpl.tag && tpl.tag.trim()) {
-        const tagEl = document.createElement("span");
-        tagEl.className = "card-tag";
-        tagEl.dir = "auto";
-        tagEl.textContent = tpl.tag.trim();
-        meta.appendChild(tagEl);
-      }
-
-      top.append(meta, actions);
-      card.appendChild(top);
-    } else {
-      card.appendChild(actions);
+    if (reorderable) {
+      const handle = document.createElement("span");
+      handle.className = "drag-handle";
+      handle.title = "Drag to reorder";
+      handle.setAttribute("aria-hidden", "true");
+      handle.innerHTML =
+        '<svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><circle cx="5" cy="3.5" r="1.25"></circle><circle cx="11" cy="3.5" r="1.25"></circle><circle cx="5" cy="8" r="1.25"></circle><circle cx="11" cy="8" r="1.25"></circle><circle cx="5" cy="12.5" r="1.25"></circle><circle cx="11" cy="12.5" r="1.25"></circle></svg>';
+      meta.appendChild(handle);
     }
+
+    if (hotkeyNum !== null) {
+      const badge = document.createElement("span");
+      badge.className = "card-hotkey";
+      badge.textContent = String(hotkeyNum);
+      badge.title = `Press ${hotkeyNum} to copy`;
+      meta.appendChild(badge);
+    }
+
+    if (tpl.title && tpl.title.trim()) {
+      const titleEl = document.createElement("span");
+      titleEl.className = "card-title";
+      titleEl.dir = "auto";
+      titleEl.textContent = tpl.title.trim();
+      meta.appendChild(titleEl);
+    }
+
+    if (tpl.tag && tpl.tag.trim()) {
+      const tagEl = document.createElement("span");
+      tagEl.className = "card-tag";
+      tagEl.dir = "auto";
+      tagEl.textContent = tpl.tag.trim();
+      meta.appendChild(tagEl);
+    }
+
+    top.append(meta, actions);
+    card.appendChild(top);
 
     const textEl = document.createElement("div");
     textEl.className = "card-text";
@@ -376,13 +496,13 @@
 
   function render() {
     renderTags();
-    const filtered = getFilteredTemplates();
+    visibleTemplates = getFilteredTemplates();
     boardEl.innerHTML = "";
 
     const total = templates.length;
     countBadge.textContent = total === 1 ? "1 template" : `${total} templates`;
 
-    if (filtered.length === 0) {
+    if (visibleTemplates.length === 0) {
       boardEl.classList.add("hidden");
       emptyStateEl.classList.remove("hidden");
 
@@ -402,7 +522,7 @@
     boardEl.classList.remove("hidden");
 
     const frag = document.createDocumentFragment();
-    filtered.forEach((tpl) => frag.appendChild(createCard(tpl)));
+    visibleTemplates.forEach((tpl, idx) => frag.appendChild(createCard(tpl, idx)));
     boardEl.appendChild(frag);
   }
 
@@ -423,7 +543,6 @@
   function closeEditor() {
     editorOverlay.classList.add("hidden");
     editingId = null;
-    searchInput.focus();
   }
 
   function updateCharCount() {
@@ -447,6 +566,7 @@
       title: titleInput.value.trim(),
       tag: tagInput.value.trim(),
       text,
+      order: existing && typeof existing.order === "number" ? existing.order : -1,
       createdAt: existing ? existing.createdAt : now,
       updatedAt: now,
     };
@@ -457,12 +577,14 @@
     }
 
     try {
-      await storage.set({ [PREFIX + item.id]: item, [INIT_KEY]: true });
       if (existing) {
+        await storage.set({ [PREFIX + item.id]: item, [INIT_KEY]: true });
         templates = templates.map((t) => (t.id === item.id ? item : t));
         showToast("Template updated ✓");
       } else {
         templates.unshift(item);
+        await storage.set({ [INIT_KEY]: true });
+        await persistOrder();
         showToast("Template added ✓");
       }
       sortTemplates();
@@ -527,16 +649,63 @@
   });
 
   document.addEventListener("keydown", (e) => {
+    const isEditorOpen = !editorOverlay.classList.contains("hidden");
+    const active = document.activeElement;
+    const isTypingInField =
+      active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable);
+
     if (e.key === "Escape") {
-      if (!editorOverlay.classList.contains("hidden")) {
+      if (isEditorOpen) {
         e.preventDefault();
         closeEditor();
       } else if (searchQuery) {
         searchQuery = "";
         searchInput.value = "";
         clearSearchBtn.classList.add("hidden");
+        searchInput.blur();
         render();
+      } else if (isTypingInField) {
+        active.blur();
       }
+      return;
+    }
+
+    if (isEditorOpen) return;
+
+    // Number keys 1-9 (including Numpad & Arabic keyboard layout via e.code):
+    // copy the corresponding visible template immediately
+    const codeMatch = /^(?:Digit|Numpad)([1-9])$/.exec(e.code || "");
+    const digit = /^[1-9]$/.test(e.key) ? e.key : codeMatch ? codeMatch[1] : null;
+    if (digit && !e.ctrlKey && !e.metaKey) {
+      if (!isTypingInField || e.altKey) {
+        const idx = Number(digit) - 1;
+        if (idx < visibleTemplates.length) {
+          e.preventDefault();
+          const tpl = visibleTemplates[idx];
+          const cardEl = boardEl.querySelector(`.card[data-id="${CSS.escape(tpl.id)}"]`);
+          copyText(tpl.text, cardEl, `Copied #${digit} ✓`);
+        }
+        return;
+      }
+    }
+
+    // Press '/' to focus search
+    if (e.key === "/" && !isTypingInField && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      searchInput.focus();
+      return;
+    }
+
+    // Typing any non-digit character starts searching seamlessly
+    if (
+      !isTypingInField &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      e.key.length === 1 &&
+      !/^[0-9]$/.test(e.key)
+    ) {
+      searchInput.focus();
     }
   });
 
@@ -554,6 +723,13 @@
     searchInput.focus();
   });
 
+  textSizeBtn.addEventListener("click", async () => {
+    const next = TEXT_SIZES[(TEXT_SIZES.indexOf(currentTextSize) + 1) % TEXT_SIZES.length];
+    applyTextSize(next);
+    await storage.set({ [TEXT_SIZE_KEY]: next });
+    showToast(`Text size: ${TEXT_SIZE_LABELS[next]}`, null, null, 1300);
+  });
+
   themeBtn.addEventListener("click", async () => {
     const order = ["auto", "light", "dark"];
     const next = order[(order.indexOf(currentTheme) + 1) % order.length];
@@ -569,8 +745,6 @@
     }
   });
 
-  // Init
-  loadData().then(() => {
-    searchInput.focus();
-  });
+  // Init (keep focus on board so pressing 1-9 works immediately on popup open)
+  loadData();
 })();
