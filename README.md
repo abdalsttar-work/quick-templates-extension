@@ -10,6 +10,7 @@ A fast, lightweight Google Chrome extension (Manifest V3) for storing and copyin
 - **Drag & Drop Reordering:** Drag any template card using its handle to arrange your quotes in the exact order you want (synced automatically).
 - **Text Size Control:** Cycle between **Small**, **Medium**, and **Large** text sizes directly from the `Aa` button in the header.
 - **Resizable Window & Full-Height Side Panel:** Drag the left edge, bottom edge, or bottom-left corner of the popup to resize (up to `800 × 600`, remembered automatically), or click the **Side Panel** icon in the header to pin it at full browser height alongside your tabs.
+- **Right-Click Save to Quick Templates:** Highlight any text on any webpage → Right-click → **Save to Quick Templates** — opens the editor pre-filled with your selected text and clickable color-coded tag pills so you can pick or type a tag and save in one click.
 - **Add, Edit & Delete:** Clean inline modal for creating/editing templates (`Ctrl + Enter` to save), plus instant delete with a **4.5-second Undo** toast.
 - **Instant Search & Color-Coded Tags:** Start typing any letter (or press `/`) to search immediately; filter templates quickly using color-coded tag pills (each tag automatically gets a unique Light/Dark-adaptive color).
 - **Customizable Keyboard Shortcut:** Open the board from anywhere using `Alt + Shift + T` (default), or click the keyboard icon in the header to set your own shortcut in Chrome.
@@ -60,6 +61,7 @@ A fast, lightweight Google Chrome extension (Manifest V3) for storing and copyin
 ```text
 quick-templates-extension/
 ├── manifest.json       # Chrome Extension Manifest V3 configuration & shortcut command
+├── background.js       # Right-click "Save to Quick Templates" context menu handler
 ├── popup.html          # Popup layout & Add/Edit modal
 ├── popup.css           # Light/Dark themes, responsive card layout & RTL/LTR styling
 ├── popup.js            # Chrome Sync storage, search, tag filtering, copy & undo logic

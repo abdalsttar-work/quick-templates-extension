@@ -1,12 +1,16 @@
 {
   "manifest_version": 3,
   "name": "Quick Templates",
-  "version": "1.4.0",
-  "description": "Fast, minimal board for your reusable text templates. One-click copy, instant search, tags, auto RTL/LTR, Side Panel, and Chrome Sync.",
+  "version": "1.5.0",
+  "description": "Fast, minimal board for your reusable text templates. One-click copy, right-click save, instant search, color-coded tags, auto RTL/LTR, Side Panel, and Chrome Sync.",
   "permissions": [
     "storage",
-    "sidePanel"
+    "sidePanel",
+    "contextMenus"
   ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "side_panel": {
     "default_path": "popup.html?mode=sidepanel"
   },

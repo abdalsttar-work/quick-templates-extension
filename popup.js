@@ -4,6 +4,7 @@
   const THEME_KEY = "pref_theme";
   const TEXT_SIZE_KEY = "pref_text_size";
   const POPUP_SIZE_KEY = "pref_popup_size";
+  const PENDING_QUICK_ADD_KEY = "pending_quick_add";
   const MAX_SYNC_ITEM_BYTES = 7500;
   const TEXT_SIZES = ["sm", "md", "lg"];
   const TEXT_SIZE_LABELS = { sm: "Small", md: "Medium", lg: "Large" };
@@ -72,6 +73,7 @@
   const titleInput = document.getElementById("titleInput");
   const tagInput = document.getElementById("tagInput");
   const tagSuggestions = document.getElementById("tagSuggestions");
+  const editorTagChips = document.getElementById("editorTagChips");
   const textInput = document.getElementById("textInput");
   const charCount = document.getElementById("charCount");
   const closeEditorBtn = document.getElementById("closeEditorBtn");
@@ -249,20 +251,24 @@
     resizeCorner.addEventListener("dblclick", resetSize);
   }
 
-  const isSidePanel = new URLSearchParams(window.location.search).get("mode") === "sidepanel";
+  const modeParam = new URLSearchParams(window.location.search).get("mode");
+  const isSidePanel = modeParam === "sidepanel";
+  const isQuickAddWindow = modeParam === "quickadd";
   if (isSidePanel) {
     document.documentElement.setAttribute("data-mode", "sidepanel");
+  } else if (isQuickAddWindow) {
+    document.documentElement.setAttribute("data-mode", "quickadd");
   }
 
   let currentWindowId = null;
-  if (!isSidePanel && typeof chrome !== "undefined" && chrome.windows && chrome.windows.getCurrent) {
+  if (!isSidePanel && !isQuickAddWindow && typeof chrome !== "undefined" && chrome.windows && chrome.windows.getCurrent) {
     chrome.windows.getCurrent((win) => {
       if (win) currentWindowId = win.id;
     });
   }
 
   // Apply saved popup dimensions immediately to prevent open flicker (popup mode only)
-  if (!isSidePanel) {
+  if (!isSidePanel && !isQuickAddWindow) {
     loadSavedPopupSizeSync();
   }
 
@@ -689,22 +695,76 @@
   }
 
   // CRUD Operations
-  function openEditor(tpl = null) {
+  function renderEditorTagChips() {
+    const tags = getUniqueTags();
+    editorTagChips.innerHTML = "";
+
+    if (tags.length === 0) {
+      editorTagChips.classList.add("hidden");
+      return;
+    }
+
+    const currentVal = tagInput.value.trim().toLowerCase();
+    tags.forEach((tag) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "editor-tag-chip" + (tag.toLowerCase() === currentVal ? " selected" : "");
+      chip.dataset.tagColor = String(getTagColorIndex(tag));
+      chip.dir = "auto";
+      chip.textContent = tag;
+      chip.addEventListener("click", () => {
+        if (tagInput.value.trim().toLowerCase() === tag.toLowerCase()) {
+          tagInput.value = "";
+        } else {
+          tagInput.value = tag;
+        }
+        renderEditorTagChips();
+      });
+      editorTagChips.appendChild(chip);
+    });
+
+    editorTagChips.classList.remove("hidden");
+  }
+
+  function openEditor(tpl = null, prefill = null) {
     editingId = tpl ? tpl.id : null;
-    editorTitle.textContent = tpl ? "Edit Template" : "New Template";
-    saveEditorBtn.textContent = tpl ? "Save Changes" : "Save Template";
+    if (tpl) {
+      editorTitle.textContent = "Edit Template";
+      saveEditorBtn.textContent = "Save Changes";
+    } else if (prefill && prefill.fromContextMenu) {
+      editorTitle.textContent = "Save Selected Text";
+      saveEditorBtn.textContent = "Save Template";
+    } else {
+      editorTitle.textContent = "New Template";
+      saveEditorBtn.textContent = "Save Template";
+    }
+
     titleInput.value = tpl ? tpl.title || "" : "";
-    tagInput.value = tpl ? tpl.tag || "" : activeTag !== "ALL" ? activeTag : "";
-    textInput.value = tpl ? tpl.text || "" : "";
+    tagInput.value = tpl
+      ? tpl.tag || ""
+      : prefill && typeof prefill.tag === "string"
+        ? prefill.tag
+        : activeTag !== "ALL"
+          ? activeTag
+          : "";
+    textInput.value = tpl ? tpl.text || "" : prefill && prefill.text ? prefill.text : "";
     updateCharCount();
+    renderEditorTagChips();
 
     editorOverlay.classList.remove("hidden");
-    textInput.focus();
+    if (prefill && prefill.focusTag) {
+      tagInput.focus();
+    } else {
+      textInput.focus();
+    }
   }
 
   function closeEditor() {
     editorOverlay.classList.add("hidden");
     editingId = null;
+    if (isQuickAddWindow) {
+      window.close();
+    }
   }
 
   function updateCharCount() {
@@ -802,6 +862,7 @@
   cancelEditorBtn.addEventListener("click", closeEditor);
   editorForm.addEventListener("submit", saveTemplate);
   textInput.addEventListener("input", updateCharCount);
+  tagInput.addEventListener("input", renderEditorTagChips);
 
   editorOverlay.addEventListener("click", (e) => {
     if (e.target === editorOverlay) closeEditor();
@@ -930,7 +991,7 @@
   });
 
   // Init (keep focus on board so pressing 1-9 works immediately on popup open)
-  if (!isSidePanel) {
+  if (!isSidePanel && !isQuickAddWindow) {
     initResizeHandles();
     if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
       chrome.storage.local.get(POPUP_SIZE_KEY, (res) => {
@@ -947,6 +1008,19 @@
     }
   }
 
+  async function checkPendingQuickAdd() {
+    if (isSidePanel) return;
+    if (typeof chrome === "undefined" || !chrome.storage || !chrome.storage.local) return;
+    chrome.storage.local.get(PENDING_QUICK_ADD_KEY, (res) => {
+      const pending = res && res[PENDING_QUICK_ADD_KEY];
+      if (!pending || !pending.text) return;
+      chrome.storage.local.remove(PENDING_QUICK_ADD_KEY);
+      // Only honor recent right-click selections (< 2 minutes)
+      if (pending.createdAt && Date.now() - pending.createdAt > 120000) return;
+      openEditor(null, { text: pending.text, tag: "", focusTag: true, fromContextMenu: true });
+    });
+  }
+
   if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.onChanged) {
     chrome.storage.onChanged.addListener((changes, areaName) => {
       if (areaName === "sync") {
@@ -955,5 +1029,5 @@
     });
   }
 
-  loadData();
+  loadData().then(checkPendingQuickAdd);
 })();

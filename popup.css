@@ -103,7 +103,9 @@ body {
 }
 
 :root[data-mode="sidepanel"],
-:root[data-mode="sidepanel"] body {
+:root[data-mode="sidepanel"] body,
+:root[data-mode="quickadd"],
+:root[data-mode="quickadd"] body {
   width: 100%;
   height: 100vh;
   min-width: 0;
@@ -113,7 +115,8 @@ body {
 }
 
 :root[data-mode="sidepanel"] .resize-handle,
-:root[data-mode="sidepanel"] #sidePanelBtn {
+:root[data-mode="sidepanel"] #sidePanelBtn,
+:root[data-mode="quickadd"] .resize-handle {
   display: none !important;
 }
 
@@ -727,6 +730,36 @@ body.resizing {
 
 .field-tag {
   flex: 0.72;
+}
+
+.editor-tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: -2px;
+}
+
+.editor-tag-chip {
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--tag-border, var(--border));
+  background: var(--tag-bg, var(--surface));
+  color: var(--tag-fg, var(--text-muted));
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: transform 0.1s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.editor-tag-chip:hover {
+  transform: translateY(-1px);
+}
+
+.editor-tag-chip.selected {
+  background: var(--tag-solid, var(--accent));
+  border-color: var(--tag-solid, var(--accent));
+  color: #ffffff;
 }
 
 .field-label {
