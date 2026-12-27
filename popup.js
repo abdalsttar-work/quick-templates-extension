@@ -5,6 +5,8 @@
   const TEXT_SIZE_KEY = "pref_text_size";
   const POPUP_SIZE_KEY = "pref_popup_size";
   const PENDING_QUICK_ADD_KEY = "pending_quick_add";
+  const DELETED_HISTORY_KEY = "deleted_history";
+  const MAX_HISTORY_ITEMS = 50;
   const MAX_SYNC_ITEM_BYTES = 7500;
   const TEXT_SIZES = ["sm", "md", "lg"];
   const TEXT_SIZE_LABELS = { sm: "Small", md: "Medium", lg: "Large" };
@@ -46,6 +48,7 @@
   let currentTextSize = "md";
   let toastTimer = null;
   let lastDeleted = null;
+  let deletedHistory = [];
   let draggedId = null;
   let tagColorMap = new Map();
 
@@ -59,6 +62,15 @@
   const searchInput = document.getElementById("searchInput");
   const clearSearchBtn = document.getElementById("clearSearchBtn");
   const countBadge = document.getElementById("countBadge");
+  const historyBtn = document.getElementById("historyBtn");
+  const historyBtnLabel = document.getElementById("historyBtnLabel");
+
+  const historyOverlay = document.getElementById("historyOverlay");
+  const historyCount = document.getElementById("historyCount");
+  const historyList = document.getElementById("historyList");
+  const historyEmpty = document.getElementById("historyEmpty");
+  const clearHistoryBtn = document.getElementById("clearHistoryBtn");
+  const closeHistoryBtn = document.getElementById("closeHistoryBtn");
 
   const addBtn = document.getElementById("addBtn");
   const sidePanelBtn = document.getElementById("sidePanelBtn");
@@ -138,6 +150,190 @@
       localStorage.removeItem(key);
     },
   };
+
+  const hasChromeLocal = typeof chrome !== "undefined" && chrome.storage && chrome.storage.local;
+
+  const localStore = {
+    async get(key) {
+      if (hasChromeLocal) {
+        return new Promise((resolve) => {
+          chrome.storage.local.get(key, (res) => resolve(res ? res[key] : undefined));
+        });
+      }
+      try {
+        return JSON.parse(localStorage.getItem(key));
+      } catch {
+        return undefined;
+      }
+    },
+    async set(key, value) {
+      if (hasChromeLocal) {
+        return new Promise((resolve) => {
+          chrome.storage.local.set({ [key]: value }, resolve);
+        });
+      }
+      try {
+        localStorage.setItem(key, JSON.stringify(value));
+      } catch {
+        // ignore
+      }
+    },
+  };
+
+  function formatRelativeTime(ts) {
+    if (!ts) return "";
+    const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+    if (diffSec < 60) return "Just now";
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m ago`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h ago`;
+    const diffDay = Math.floor(diffHr / 24);
+    if (diffDay < 7) return `${diffDay}d ago`;
+    return new Date(ts).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  }
+
+  async function loadDeletedHistory() {
+    const saved = await localStore.get(DELETED_HISTORY_KEY);
+    deletedHistory = Array.isArray(saved) ? saved : [];
+    updateHistoryBadge();
+  }
+
+  async function saveDeletedHistory() {
+    if (deletedHistory.length > MAX_HISTORY_ITEMS) {
+      deletedHistory = deletedHistory.slice(0, MAX_HISTORY_ITEMS);
+    }
+    await localStore.set(DELETED_HISTORY_KEY, deletedHistory);
+    updateHistoryBadge();
+  }
+
+  function updateHistoryBadge() {
+    const count = deletedHistory.length;
+    historyBtnLabel.textContent = count > 0 ? `Trash (${count})` : "Trash";
+    historyBtn.classList.toggle("has-items", count > 0);
+    historyCount.textContent = String(count);
+    clearHistoryBtn.classList.toggle("hidden", count === 0);
+  }
+
+  function renderDeletedHistory() {
+    updateHistoryBadge();
+    historyList.innerHTML = "";
+
+    if (deletedHistory.length === 0) {
+      historyList.classList.add("hidden");
+      historyEmpty.classList.remove("hidden");
+      return;
+    }
+
+    historyEmpty.classList.add("hidden");
+    historyList.classList.remove("hidden");
+
+    const frag = document.createDocumentFragment();
+    deletedHistory.forEach((entry) => {
+      const item = document.createElement("div");
+      item.className = "history-item";
+
+      const top = document.createElement("div");
+      top.className = "history-item-top";
+
+      const meta = document.createElement("div");
+      meta.className = "history-item-meta";
+
+      if (entry.title && entry.title.trim()) {
+        const titleEl = document.createElement("span");
+        titleEl.className = "card-title";
+        titleEl.dir = "auto";
+        titleEl.textContent = entry.title.trim();
+        meta.appendChild(titleEl);
+      }
+
+      if (entry.tag && entry.tag.trim()) {
+        const tagEl = document.createElement("span");
+        tagEl.className = "card-tag";
+        tagEl.dir = "auto";
+        tagEl.dataset.tagColor = String(getTagColorIndex(entry.tag));
+        tagEl.textContent = entry.tag.trim();
+        meta.appendChild(tagEl);
+      }
+
+      const timeEl = document.createElement("span");
+      timeEl.className = "history-time";
+      timeEl.textContent = formatRelativeTime(entry.deletedAt);
+
+      top.append(meta, timeEl);
+
+      const textEl = document.createElement("div");
+      textEl.className = "history-item-text";
+      textEl.dir = "auto";
+      textEl.textContent = entry.text;
+
+      const actions = document.createElement("div");
+      actions.className = "history-item-actions";
+
+      const purgeBtn = document.createElement("button");
+      purgeBtn.type = "button";
+      purgeBtn.className = "btn-purge";
+      purgeBtn.textContent = "Remove";
+      purgeBtn.title = "Delete permanently";
+      purgeBtn.addEventListener("click", async () => {
+        deletedHistory = deletedHistory.filter((h) => h.historyId !== entry.historyId);
+        await saveDeletedHistory();
+        renderDeletedHistory();
+      });
+
+      const restoreBtn = document.createElement("button");
+      restoreBtn.type = "button";
+      restoreBtn.className = "btn-restore";
+      restoreBtn.innerHTML =
+        '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"></polyline><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path></svg><span>Restore</span>';
+      restoreBtn.addEventListener("click", () => restoreFromHistory(entry));
+
+      actions.append(purgeBtn, restoreBtn);
+      item.append(top, textEl, actions);
+      frag.appendChild(item);
+    });
+
+    historyList.appendChild(frag);
+  }
+
+  async function restoreFromHistory(entry) {
+    const idExists = templates.some((t) => t.id === entry.id);
+    const restored = {
+      id: idExists ? generateId() : entry.id,
+      title: entry.title || "",
+      tag: entry.tag || "",
+      text: entry.text,
+      order: templates.length,
+      createdAt: entry.createdAt || Date.now(),
+      updatedAt: Date.now(),
+    };
+
+    try {
+      await storage.set({ [PREFIX + restored.id]: restored, [INIT_KEY]: true });
+      templates.push(restored);
+      await persistOrder();
+      sortTemplates();
+
+      deletedHistory = deletedHistory.filter((h) => h.historyId !== entry.historyId);
+      await saveDeletedHistory();
+
+      render();
+      renderDeletedHistory();
+      showToast("Template restored ✓");
+    } catch (err) {
+      showToast("Sync storage full. Could not restore template.");
+      console.error(err);
+    }
+  }
+
+  function openHistoryModal() {
+    renderDeletedHistory();
+    historyOverlay.classList.remove("hidden");
+  }
+
+  function closeHistoryModal() {
+    historyOverlay.classList.add("hidden");
+  }
 
   // Helpers
   function generateId() {
@@ -825,22 +1021,34 @@
     const target = templates.find((t) => t.id === id);
     if (!target) return;
 
-    lastDeleted = target;
+    const historyEntry = {
+      ...target,
+      historyId: `${target.id}_${Date.now()}`,
+      deletedAt: Date.now(),
+    };
+
+    lastDeleted = historyEntry;
     templates = templates.filter((t) => t.id !== id);
     render();
 
     try {
       await storage.remove(PREFIX + id);
+      deletedHistory.unshift(historyEntry);
+      await saveDeletedHistory();
+
       showToast(
         "Template deleted",
         "Undo",
         async () => {
           if (!lastDeleted) return;
-          const restored = lastDeleted;
+          const restoredEntry = lastDeleted;
           lastDeleted = null;
-          await storage.set({ [PREFIX + restored.id]: restored });
-          templates.push(restored);
+          const { historyId, deletedAt, ...originalTpl } = restoredEntry;
+          await storage.set({ [PREFIX + originalTpl.id]: originalTpl });
+          templates.push(originalTpl);
           sortTemplates();
+          deletedHistory = deletedHistory.filter((h) => h.historyId !== historyId);
+          await saveDeletedHistory();
           render();
           showToast("Template restored ✓");
         },
@@ -868,6 +1076,19 @@
     if (e.target === editorOverlay) closeEditor();
   });
 
+  historyBtn.addEventListener("click", openHistoryModal);
+  closeHistoryBtn.addEventListener("click", closeHistoryModal);
+  historyOverlay.addEventListener("click", (e) => {
+    if (e.target === historyOverlay) closeHistoryModal();
+  });
+
+  clearHistoryBtn.addEventListener("click", async () => {
+    deletedHistory = [];
+    await saveDeletedHistory();
+    renderDeletedHistory();
+    showToast("Deleted history cleared");
+  });
+
   textInput.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       editorForm.requestSubmit();
@@ -876,6 +1097,7 @@
 
   document.addEventListener("keydown", (e) => {
     const isEditorOpen = !editorOverlay.classList.contains("hidden");
+    const isHistoryOpen = !historyOverlay.classList.contains("hidden");
     const active = document.activeElement;
     const isTypingInField =
       active && (active.tagName === "INPUT" || active.tagName === "TEXTAREA" || active.isContentEditable);
@@ -884,6 +1106,9 @@
       if (isEditorOpen) {
         e.preventDefault();
         closeEditor();
+      } else if (isHistoryOpen) {
+        e.preventDefault();
+        closeHistoryModal();
       } else if (searchQuery) {
         searchQuery = "";
         searchInput.value = "";
@@ -896,7 +1121,7 @@
       return;
     }
 
-    if (isEditorOpen) return;
+    if (isEditorOpen || isHistoryOpen) return;
 
     // Number keys 1-9 (including Numpad & Arabic keyboard layout via e.code):
     // copy the corresponding visible template immediately
@@ -1025,9 +1250,15 @@
     chrome.storage.onChanged.addListener((changes, areaName) => {
       if (areaName === "sync") {
         loadData();
+      } else if (areaName === "local" && changes[DELETED_HISTORY_KEY]) {
+        loadDeletedHistory().then(() => {
+          if (!historyOverlay.classList.contains("hidden")) {
+            renderDeletedHistory();
+          }
+        });
       }
     });
   }
 
-  loadData().then(checkPendingQuickAdd);
+  Promise.all([loadData(), loadDeletedHistory()]).then(checkPendingQuickAdd);
 })();

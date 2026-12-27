@@ -119,8 +119,17 @@
 
     <!-- Footer hint -->
     <footer class="footer">
-      <span class="footer-hint">Click or press 1–9 to copy • Drag to reorder</span>
-      <span id="countBadge" class="count-badge">0 templates</span>
+      <span class="footer-hint">Click or 1–9 to copy • Drag to reorder</span>
+      <div class="footer-right">
+        <button id="historyBtn" class="footer-btn" type="button" title="View deleted templates history">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="1 4 1 10 7 10"></polyline>
+            <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+          </svg>
+          <span id="historyBtnLabel">Trash</span>
+        </button>
+        <span id="countBadge" class="count-badge">0 templates</span>
+      </div>
     </footer>
   </div>
 
@@ -191,6 +200,38 @@
           <button type="submit" id="saveEditorBtn" class="btn-primary">Save Template</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Deleted History Modal -->
+  <div id="historyOverlay" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="historyTitle">
+    <div class="modal history-modal">
+      <div class="modal-header">
+        <div class="history-head-left">
+          <h2 id="historyTitle" class="modal-title">Deleted History</h2>
+          <span id="historyCount" class="history-count">0</span>
+        </div>
+        <div class="history-head-actions">
+          <button id="clearHistoryBtn" type="button" class="btn-danger-ghost hidden" title="Permanently clear all deleted templates">Clear All</button>
+          <button id="closeHistoryBtn" class="icon-btn" aria-label="Close" title="Close (Esc)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="6" x2="6" y2="18"></line>
+              <line x1="6" y1="6" x2="18" y2="18"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="historyList" class="history-list"></div>
+
+      <div id="historyEmpty" class="history-empty hidden">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="1 4 1 10 7 10"></polyline>
+          <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+        </svg>
+        <p class="empty-title">No deleted templates</p>
+        <p class="empty-subtitle">Anything you delete will be saved here so you can restore it anytime.</p>
+      </div>
     </div>
   </div>
 
